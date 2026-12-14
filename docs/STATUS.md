@@ -17,7 +17,7 @@ Status vocabulary for iOS: `Implemented`, `Build Verified`, `Simulator Verified`
 
 | iOS Feature / Module | Implementation Files | Current Status | Notes |
 | --- | --- | --- | --- |
-| Xcode Project & CocoaPods Config | `ios/Runner.xcodeproj/project.pbxproj`, `ios/Podfile`, `codemagic.yaml` | `Implemented` / `Unverified` | Added all 17 Swift files + `Shaders.metal` to `project.pbxproj` and created `ios/Podfile` (`16.0`); awaiting Codemagic `ios-unsigned-ci` build. |
+| Xcode Project & CocoaPods Config | `ios/Runner.xcodeproj/project.pbxproj`, `ios/Podfile`, `ios/Flutter/*.xcconfig`, `codemagic.yaml` | `Implemented` / `Unverified` | Added all 17 Swift files + `Shaders.metal` to `project.pbxproj`, created `ios/Podfile` (`16.0`), included `Pods-Runner.*.xcconfig` in `Debug.xcconfig`/`Release.xcconfig` (fixes `diff: /Podfile.lock` manifest mismatch), added `xcodebuild -downloadComponent MetalToolchain` + `set -euo pipefail` in `codemagic.yaml`. Awaits re-run on Codemagic. |
 | AppDelegate, SceneDelegate & `.cube` Picker | `AppDelegate.swift`, `SceneDelegate.swift` | `Implemented` / `Unverified` | Fixed `UIScene` key-window lookup for `UIDocumentPickerViewController`; awaits Simulator/Real Device check. |
 | Permissions (`Camera`, `Mic`, `Photos Add-Only`) | `Info.plist`, `PigeonApiImpl.swift`, `PhotoLibrarySaver.swift` | `Implemented` / `Unverified` | Usage descriptions present; requested on demand only. |
 | Capability Probe (`AVCaptureDevice`, `VideoToolbox`, `AVAudioSession`) | `CapabilityProbe.swift` | `Implemented` / `Unverified` | Handles empty simulator camera list (`tierD`); hardware capabilities unverified. |
