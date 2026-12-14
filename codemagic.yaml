@@ -21,16 +21,76 @@ workflows:
           set -euo pipefail
           mkdir -p build/logs
           {
+            echo "--- Toolchain & Environment ---"
             flutter --version
+            echo "xcode-select -p: $(xcode-select -p)"
             xcodebuild -version
             pod --version
-            echo "--- Checking Metal Toolchain ---"
-            if ! xcrun -sdk iphoneos metal --version >/dev/null 2>&1; then
-              echo "Metal Toolchain missing; installing via xcodebuild -downloadComponent MetalToolchain..."
-              xcodebuild -downloadComponent MetalToolchain
+            echo "DEVELOPER_DIR=${DEVELOPER_DIR:-<unset>}"
+            echo "TOOLCHAINS=${TOOLCHAINS:-<unset>}"
+            echo "SDKROOT=${SDKROOT:-<unset>}"
+
+            if [ -n "${TOOLCHAINS:-}" ]; then
+              echo "Clearing conflicting TOOLCHAINS override (${TOOLCHAINS})..."
+              unset TOOLCHAINS
             fi
-            xcrun -sdk iphoneos metal --version
-            xcrun -sdk iphonesimulator metal --version
+
+            echo "--- Clearing xcrun cache ---"
+            xcrun --kill-cache
+
+            echo "--- Checking MetalToolchain component status ---"
+            COMPONENT_JSON=$(xcodebuild -showComponent MetalToolchain -json || true)
+            echo "$COMPONENT_JSON"
+
+            IS_INSTALLED=$(printf '%s' "$COMPONENT_JSON" | python3 -c "
+          import json, sys
+          raw = sys.stdin.read().strip()
+          if not raw:
+            print('false')
+            sys.exit(0)
+          try:
+            data = json.loads(raw)
+          except Exception:
+            print('false')
+            sys.exit(0)
+          def check(obj):
+            if isinstance(obj, dict):
+              if obj.get('installed') is True:
+                return True
+              if str(obj.get('status', '')).lower() == 'installed' or str(obj.get('state', '')).lower() == 'installed':
+                return True
+              return any(check(v) for v in obj.values())
+            if isinstance(obj, list):
+              return any(check(v) for v in obj)
+            return False
+          print('true' if check(data) else 'false')
+          ")
+
+            if [ "$IS_INSTALLED" != "true" ]; then
+              echo "MetalToolchain not installed; downloading via xcodebuild -downloadComponent MetalToolchain..."
+              xcodebuild -downloadComponent MetalToolchain
+            else
+              echo "MetalToolchain already installed; skipping download."
+            fi
+
+            echo "--- Refreshing xcrun cache ---"
+            xcrun --kill-cache
+
+            echo "--- Verifying Metal compiler via macOS SDK ---"
+            MACOS_SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
+            echo "macOS SDK: $MACOS_SDK_PATH"
+            METAL_PATH="$(SDKROOT="$MACOS_SDK_PATH" xcrun --sdk macosx --find metal 2>&1 || true)"
+            echo "Resolved metal path: $METAL_PATH"
+
+            if [ -z "$METAL_PATH" ] || [ ! -x "$METAL_PATH" ] || ! SDKROOT="$MACOS_SDK_PATH" xcrun --sdk macosx metal --version; then
+              echo "ERROR: Metal compiler verification failed. Diagnostics:"
+              echo "Selected Xcode: $(xcode-select -p)"
+              ls -la /Applications/Xcode*.app 2>&1 || true
+              xcodebuild -showComponent MetalToolchain -json 2>&1 || true
+              find "$(xcode-select -p)" /Library/Developer /System/Library/AssetsV2 -maxdepth 4 -name "XcodeToMetalToolchainIndexMapping.plist" -exec ls -la {} \; -exec cat {} \; 2>&1 || true
+              ls -ld /Library/Developer /Library/Developer/CoreSimulator 2>&1 || true
+              exit 1
+            fi
           } 2>&1 | tee build/logs/toolchain.log
 
       - name: Install Flutter dependencies
