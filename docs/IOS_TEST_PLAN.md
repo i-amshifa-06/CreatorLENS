@@ -1,0 +1,36 @@
+# CreatorLENS iOS Test Plan
+
+> **Honesty Rule:** Every iOS feature is marked using only observed evidence: `Implemented`, `Build Verified`, `Simulator Verified`, `Real Device Verified`, or `Unverified`. Simulator execution **never** counts as `Real Device Verified` for camera, Metal hardware rendering, dual-format `AVAssetWriter` throughput, audio/video sync, or thermal behavior.
+
+---
+
+## Part A — Codemagic / macOS Build & iOS Simulator Tests
+
+These tests can run in Codemagic cloud macOS CI (`codemagic.yaml`) or on a local macOS host without a physical iPhone.
+
+| # | Test Area | Scope & Steps | Expected Result | Current Status |
+| --- | --- | --- | --- | --- |
+| 1 | **iOS Compilation (Unsigned Release)** | Run `flutter pub get`, `cd ios && pod install`, `flutter build ios --release --no-codesign`. | Compiles all Swift files (`AppDelegate.swift`, `SceneDelegate.swift`, `CameraApi.g.swift`, `PigeonApiImpl.swift`, `Camera/*`, `Gallery/*`) and `Shaders.metal` (`default.metallib`) into `build/ios/iphoneos/Runner.app` with exit code `0`. | `Unverified` |
+| 2 | **iOS Simulator Launch & XCTest** | Run `xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO` and boot app on iPhone Simulator. | `RunnerTests` passes; app launches past `LaunchScreen.storyboard` and `creatorlens_splash.mp4` into Onboarding/Permissions/Camera shell without crashing; `CapabilityProbe` gracefully handles empty `AVCaptureDevice.DiscoverySession` (`tierD`). | `Unverified` |
+| 3 | **Camera Permission Flow (Simulator UI)** | Open Permissions screen; verify `NSCameraUsageDescription` prompt appears only when user taps **Allow** (via `requestCameraAndMicPermissions()`), not on cold launch (`checkPermissions()`). Verify **Deny** / **Settings** fallback (`openAppSettings()`). | Permission state updates cleanly between `denied` / `granted` / `permanentlyDenied`; `startPreview` throws `PERMISSION_DENIED` if camera is not granted. | `Implemented` (`Unverified` on Simulator) |
+| 4 | **Microphone Permission Flow (Simulator UI)** | Trigger `requestCameraAndMicPermissions()` or toggle audio; verify `NSMicrophoneUsageDescription` prompt appears only when requested. | `startRecording` throws `MIC_PERMISSION_DENIED` when `enableAudio == true` and mic permission is not granted. | `Implemented` (`Unverified` on Simulator) |
+
+---
+
+## Part B — Physical iPhone Real-Device Tests
+
+These tests **require a physical iPhone** (iOS 16.0+) signed with a valid Apple Development/Ad-Hoc provisioning profile.
+
+| # | Test Area | Scope & Steps | Expected Result | Current Status |
+| --- | --- | --- | --- | --- |
+| 5 | **Live Camera Preview** | Grant camera permission on physical iPhone. Open Camera screen. | `CaptureSessionController` streams `AVCaptureVideoDataOutput` (`32BGRA`) → `LutPipeline` (Metal) → `MetalPreviewRenderer` (`FlutterTexture`) with natural aspect ratio, horizon level updates (`CMMotionManager`), tap-to-focus/exposure, and manual controls (`ManualControlsApplier`). | `Implemented` (`Unverified` on Real Device) |
+| 6 | **Front / Rear Camera Switching** | Tap Flip Camera (`switchCamera`) while previewing; attempt switch while recording. | Preview cleanly stops and restarts on front/rear `AVCaptureDevice` without frozen texture or crash; switching while recording is blocked with `RECORDING_ACTIVE`. | `Implemented` (`Unverified` on Real Device) |
+| 7 | **Video Recording (Single Format)** | Record 10–15s Landscape (`16:9`) and Portrait (`9:16`) clips with `AVAssetWriter` (`WriterPipeline`). | Valid `.mp4` files written to `Documents/recordings/` with fragmented MP4 (`movieFragmentInterval = 2s`); `inspectVideoFile` reports `isPlayable == true`. | `Implemented` (`Unverified` on Real Device) |
+| 8 | **Audio / Video Synchronization** | Perform physical hand-clap test at start, middle (across pause/resume), and end of a 30s recording. Inspect with `ffprobe` / waveform. | Video PTS (`pausedAccumulatedSec` compensated) and 48 kHz AAC audio PTS remain aligned within ±1 frame (<33 ms at 30 fps) with no drift after pause/resume. | `Implemented` (`Unverified` on Real Device) |
+| 9 | **4K & 60 FPS Capability Checks** | Inspect `CapabilityProbe.probe()` output on target iPhone (e.g., iPhone 13/14/15/16). Test switching to 4K (`3840x2160`) and `60 fps` (`setTargetFps`). | `CapabilityProbe` reports accurate sensor formats, `supportsAppleLog` (iOS 17+), `supportsHdr10Bit`, and `VTIsHardwareDecodeSupported`; `setTargetFps(60)` locks frame duration without `AVCaptureSession` preset conflict. | `Implemented` (`Unverified` on Real Device) |
+| 10 | **Color LUT Recording & `.cube` Import** | Import a 33-size `.cube` LUT via `UIDocumentPickerViewController` (`AppDelegate.swift`). Test live preview, split-screen wipe (`splitPos`), and recording with **Bake look into recording** enabled vs disabled. | Document picker opens under `SceneDelegate` window; `Shaders.metal` renders 3D LUT in real time; baked recordings preserve look in output MP4 while non-baked recordings keep clean master. | `Implemented` (`Unverified` on Real Device) |
+| 11 | **Dual-Format Recording (Tier A / B / C)** | Run `runDualDryRun` and record simultaneous Landscape + Portrait (`RecordingCoordinator` dual `AVAssetWriter` via `CropTransform`) and Tier C `PostCropExporter`. Verify portrait crop drag/zoom. | **Do not claim working until verified on real iPhone.** Confirm whether `runDualDryRun` passes Tier A (`4K + 1080x1920`) or Tier B (`1080p + 608x1080`) without frame drops, thermal throttling, or writer errors. *(Note: Uses single `AVCaptureSession` + dual `AVAssetWriter`, not `AVCaptureMultiCamSession`.)* | `Implemented` (`Unverified` on Real Device) |
+| 12 | **Gallery Saving (`Photos`)** | Record with `saveToGallery = true`. Verify `NSPhotoLibraryAddUsageDescription` prompts only on first save (`PHPhotoLibrary.authorizationStatus(for: .addOnly)`). | Video appears in iOS Photos app; `PhotoLibrarySaver` returns `localIdentifier`; denied permission returns `PHOTOS_PERMISSION_DENIED` without crashing. | `Implemented` (`Unverified` on Real Device) |
+| 13 | **Video Export & Share** | Open Media Library → Preview (`PlaybackController`) → Export (`VideoExporter`) in both bit-exact copy and graded re-encode modes; tap Share (`UIActivityViewController`). | `PlaybackController` renders smooth `AVPlayerItemVideoOutput` frames; `VideoExporter` exports playable MP4 with progress events; `UIActivityViewController` opens without crash. | `Implemented` (`Unverified` on Real Device) |
+| 14 | **App Interruption & Crash Recovery** | Background app / receive phone call during active recording, and force-kill mid-recording. Relaunch app. | Fragmented MP4 (`movieFragmentInterval = 2s`) remains readable up to last 2s fragment; Drift `status = recording` scanner detects and recovers/inspects file cleanly. | `Implemented` (`Unverified` on Real Device) |
+| 15 | **Thermal Behaviour** | Record 4K or Dual-Format for 15–30 minutes; observe `ThermalMonitor` (`ProcessInfo.thermalStateDidChangeNotification`). | `serious` state emits warning event to Flutter UI; `critical` state safely stops and finalizes `AVAssetWriter` files without corruption. | `Implemented` (`Unverified` on Real Device) |
